@@ -857,6 +857,15 @@ void Window::rescanWorkspace() {
     for (const std::wstring& p : workspaceExclusions_)
         workspace_.removeRepoByPath(p);
     for (const std::wstring& p : projects_) workspace_.addProject(p);
+    for (Repo& repo : workspace_.repos()) {
+        for (const auto& item : projectNames_) {
+            if (workspacePathsEqual(item.first, repo.path) &&
+                !item.second.empty()) {
+                repo.name = item.second;
+                break;
+            }
+        }
+    }
     auto favoriteRank = [&](const Repo& repo) {
         auto it = std::find_if(
             favoriteProjects_.begin(), favoriteProjects_.end(),
@@ -966,9 +975,48 @@ void Window::removeProject(const Repo& repo) {
                            return workspacePathsEqual(item, path);
                        }),
         archivedProjects_.end());
+    projectNames_.erase(
+        std::remove_if(projectNames_.begin(), projectNames_.end(),
+                       [&](const auto& item) {
+                           return workspacePathsEqual(item.first, path);
+                       }),
+        projectNames_.end());
     workspace_.removeRepoByPath(path);
     persistWorkspaceConfig();
     showToast(L"Project removed from workspace");
+}
+
+void Window::renameProject(const Repo& repo) {
+    const std::wstring path = normalizeWorkspacePath(repo.path);
+    if (path.empty()) return;
+    std::wstring name = inputBox(
+        hwnd_, L"Rename project", L"Project name:", repo.name);
+    while (!name.empty() && std::iswspace(name.front()))
+        name.erase(name.begin());
+    while (!name.empty() && std::iswspace(name.back())) name.pop_back();
+    if (name.empty() || name == repo.name) return;
+
+    auto it = std::find_if(
+        projectNames_.begin(), projectNames_.end(),
+        [&](const auto& item) { return workspacePathsEqual(item.first, path); });
+    if (it == projectNames_.end())
+        projectNames_.push_back({path, name});
+    else
+        it->second = name;
+
+    // Project icons historically use the displayed repo name as their key.
+    // Move an existing icon along with a renamed project so the action does
+    // not unexpectedly reset its icon.
+    for (auto& icon : projectIcons_) {
+        if (icon.first == repo.name) {
+            icon.first = name;
+            break;
+        }
+    }
+    persistWorkspaceConfig();
+    rescanWorkspace();
+    markRenderDirty();
+    showToast(L"Project renamed");
 }
 
 void Window::addWorkspaceSsh() {
@@ -1272,6 +1320,11 @@ void Window::persistWorkspaceConfig() {
         for (const auto& pi : projectIcons_)
             icons.set(wideToUtf8(pi.first), Json::str(wideToUtf8(pi.second)));
         root.set("projectIcons", std::move(icons));
+
+        Json names = Json::object();
+        for (const auto& name : projectNames_)
+            names.set(wideToUtf8(name.first), Json::str(wideToUtf8(name.second)));
+        root.set("projectNames", std::move(names));
 
         auto colorToHex = [](const Color& color) {
             char value[8]{};

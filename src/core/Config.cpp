@@ -308,6 +308,10 @@ std::string defaultJson(const Config& c) {
     for (const auto& icon : c.projectIcons)
         icons.set(wideToUtf8(icon.first), Json::str(wideToUtf8(icon.second)));
     j.set("projectIcons", std::move(icons));
+    Json names = Json::object();
+    for (const auto& name : c.projectNames)
+        names.set(wideToUtf8(name.first), Json::str(wideToUtf8(name.second)));
+    j.set("projectNames", std::move(names));
     Json colors = Json::object();
     for (const auto& color : c.projectColors)
         colors.set(wideToUtf8(color.first), Json::str(colorToHex(color.second)));
@@ -604,6 +608,14 @@ Config loadConfig() {
         for (const auto& kv : pi.members())
             cfg.projectIcons.push_back(
                 { utf8ToWide(kv.first), utf8ToWide(kv.second.asString()) });
+    // projectNames: { "C:/path/to/project": "Display name" }
+    const Json& pn = j["projectNames"];
+    if (pn.isObject())
+        for (const auto& kv : pn.members())
+            if (!kv.first.empty() && kv.second.type() == Json::Type::String &&
+                !kv.second.asString().empty())
+                cfg.projectNames.push_back(
+                    { utf8ToWide(kv.first), utf8ToWide(kv.second.asString()) });
     // projectColors: { "C:/path/to/project": "#RRGGBB" }
     const Json& pc = j["projectColors"];
     if (pc.isObject())

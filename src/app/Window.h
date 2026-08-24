@@ -58,6 +58,7 @@ private:
     void editWorkspaceSerial(int index);
     void removeWorkspaceSerial(int index);
     void removeProject(const Repo& repo);   // drop a project, persist
+    void renameProject(const Repo& repo);   // change its sidebar label, persist
     void setProjectIcon(const Repo& repo);  // pick an icon for a project, persist
     void toggleProjectArchive(const Repo& repo); // archive/unarchive, persist
     void persistWorkspaceConfig();   // write workspace projects and metadata
@@ -313,6 +314,7 @@ private:
     std::vector<KeyBinding> keybindings_;
     std::vector<AgentDef> agents_;
     std::vector<std::pair<std::wstring, std::wstring>> projectIcons_;
+    std::vector<std::pair<std::wstring, std::wstring>> projectNames_;
     std::vector<std::pair<std::wstring, Color>> projectColors_;
     std::vector<std::wstring> archivedProjects_;
     std::vector<std::wstring> projects_;   // explicit sidebar project folders

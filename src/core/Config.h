@@ -66,6 +66,8 @@ struct Config {
     // Per-project sidebar icons: repo name -> "builtin:<id>".
     // Legacy png/ico paths remain readable for backwards compatibility.
     std::vector<std::pair<std::wstring, std::wstring>> projectIcons;
+    // Per-project sidebar display names, keyed by normalized project path.
+    std::vector<std::pair<std::wstring, std::wstring>> projectNames;
     // Per-project chrome colors, keyed by normalized project path.
     std::vector<std::pair<std::wstring, Color>> projectColors;
     // Projects hidden from the active workspace list but still restorable.

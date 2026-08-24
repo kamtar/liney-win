@@ -289,6 +289,7 @@ bool Window::create(HINSTANCE hInstance, const wchar_t* title, int width,
     serialPorts_ = cfg.serialPorts;
     agents_ = cfg.agents;
     projectIcons_ = cfg.projectIcons;
+    projectNames_ = cfg.projectNames;
     projectColors_ = cfg.projectColors;
     archivedProjects_ = cfg.archivedProjects;
     projects_ = cfg.projects;

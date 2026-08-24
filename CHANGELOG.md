@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+## [0.10.11] - 2026-08-24
+
+- Added project renaming from the Workspace context menu, with display names
+  persisted by project path.
+- Kept Git worktrees out of the main Workspace sidebar while retaining their
+  project actions and terminal workflows.
+
 ## [0.10.10] - 2026-08-20
 
 - Hardened GitHub update validation, checksum fallback, installer selection,

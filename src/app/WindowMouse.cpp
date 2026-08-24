@@ -1328,6 +1328,7 @@ void Window::onMouseDownRight(int xi, int yi) {
             HMENU menu = CreatePopupMenu();
             AppendMenuW(menu, MF_STRING, 4, L"Open");
             AppendMenuW(menu, MF_STRING, 5, L"Open folder in File Explorer");
+            AppendMenuW(menu, MF_STRING, 14, L"Rename project…");
             if (repo.isGit()) {
                 AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
                 AppendMenuW(menu, MF_STRING, 1, L"New worktree…");
@@ -1369,6 +1370,8 @@ void Window::onMouseDownRight(int xi, int yi) {
             } else if (cmd == 5) {
                 ShellExecuteW(hwnd_, L"open", repo.path.c_str(), nullptr,
                               nullptr, SW_SHOWNORMAL);
+            } else if (cmd == 14) {
+                renameProject(repo);
             } else if (cmd == 1 && repo.isGit()) {
                 bool branchesOk = false;
                 const std::wstring branchOutput = runCapture(
@@ -1386,7 +1389,8 @@ void Window::onMouseDownRight(int xi, int yi) {
                     start = end + 1;
                 }
                 const std::wstring previewPrefix =
-                    parentDir(repo.path) + L"\\" + repo.name + L"-";
+                    parentDir(repo.path) + L"\\" +
+                    localFileName(repo.path) + L"-";
                 std::wstring name = inputBoxWithSuggestions(
                     hwnd_, L"New worktree",
                     L"Type a new branch or choose an existing branch:", L"",
