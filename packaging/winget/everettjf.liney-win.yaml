@@ -1,6 +1,6 @@
 # WinGet version manifest (template).
 PackageIdentifier: everettjf.liney-win
-PackageVersion: 0.10.11
+PackageVersion: 0.10.12
 DefaultLocale: en-US
 ManifestType: version
 ManifestVersion: 1.6.0

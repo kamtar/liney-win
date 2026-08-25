@@ -10,7 +10,7 @@
 
 Unicode true
 !ifndef APPVERSION
-  !define APPVERSION "0.10.11"
+  !define APPVERSION "0.10.12"
 !endif
 !ifndef OUTFILE
   !define OUTFILE "liney-setup.exe"

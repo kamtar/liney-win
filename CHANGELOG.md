@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+- Workspace tabs now use the displayed workspace project name by default, while
+  explicit tab renames continue to take precedence.
+
 ## [0.10.11] - 2026-08-24
 
 - Added project renaming from the Workspace context menu, with display names

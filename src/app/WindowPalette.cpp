@@ -178,7 +178,7 @@ std::wstring Window::paletteActionLabel(int id) const {
         if (i < tabs_.size()) {
             std::wstring label =
                 L"Tab " + std::to_wstring(i + 1) + L": " +
-                tabs_[i]->title();
+                tabTitle(*tabs_[i]);
             const size_t panes = tabs_[i]->leaves().size();
             if (panes > 1)
                 label += L" (" + std::to_wstring(panes) + L" panes)";

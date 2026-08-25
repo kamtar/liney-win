@@ -1165,7 +1165,7 @@ void Window::updateChromeAccessibility() {
         AccessibleElementInfo info;
         info.id = static_cast<AccessibleElementId>(
             tabBase + static_cast<int>(i));
-        info.name = tabs_[i]->title();
+        info.name = tabTitle(*tabs_[i]);
         info.automationId = L"Liney.Tab." + std::to_wstring(i);
         info.helpText = L"Terminal tab. Invoke to activate it.";
         info.clientRect = toRect(tabRects_[i]);
@@ -1285,6 +1285,26 @@ void Window::reapExitedPanes() {
 Tab* Window::activeTab() const {
     if (activeTab_ >= tabs_.size()) return nullptr;
     return tabs_[activeTab_].get();
+}
+
+std::wstring Window::tabTitle(const Tab& tab) const {
+    if (!tab.customTitle().empty()) return tab.customTitle();
+
+    Pane* active = tab.active();
+    if (active && active->session) {
+        const SessionContext& context = active->session->context();
+        std::wstring projectPath = context.projectPath;
+        if (projectPath.empty() && !context.worktreePath.empty())
+            projectPath = contextForWorkspacePath(context.worktreePath).projectPath;
+        if (!projectPath.empty()) {
+            for (const Repo& repo : workspace_.repos()) {
+                if (workspacePathsEqual(repo.path, projectPath))
+                    return repo.name;
+            }
+        }
+    }
+
+    return tab.title();
 }
 
 TerminalSession* Window::activeSession() const {
@@ -1603,7 +1623,7 @@ void Window::switchTab(int delta) {
 void Window::updateTitle() {
     Tab* t = activeTab();
     std::wstring title = L"Liney";
-    if (t) title += L" — " + t->title();
+    if (t) title += L" — " + tabTitle(*t);
     if (title == lastTitle_) return;
     lastTitle_ = title;
     SetWindowTextW(hwnd_, title.c_str());
@@ -2409,7 +2429,7 @@ void Window::openTabOverflowMenu(int xi, int yi) {
                         .c_str());
     for (size_t offset = 0; offset < count; ++offset) {
         const size_t i = first + offset;
-        std::wstring label = tabs_[i]->title();
+        std::wstring label = tabTitle(*tabs_[i]);
         if (label.size() > 48) label = label.substr(0, 47) + L"…";
         if (tabs_[i]->pinned()) label = L"●  " + label;
         UINT flags = MF_STRING;
@@ -2528,7 +2548,7 @@ std::vector<std::wstring> Window::runningTabTitles(
         CloseHandle(snap);
     }
     for (size_t i : idxs)  // preserve the caller's order
-        if (runningTabs.count(i)) out.push_back(tabs_[i]->title());
+        if (runningTabs.count(i)) out.push_back(tabTitle(*tabs_[i]));
     return out;
 }
 

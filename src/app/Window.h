@@ -79,6 +79,7 @@ private:
 
     // Workspace / tabs.
     Tab* activeTab() const;
+    std::wstring tabTitle(const Tab& tab) const;
     TerminalSession* activeSession() const;
     void cellsForRect(const Rect& r, int& cols, int& rows) const;
     void newTab(const std::wstring& cwd,

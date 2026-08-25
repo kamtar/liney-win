@@ -992,7 +992,7 @@ void Window::drawTabBar(const Rect& r) {
     titles.reserve(tabs_.size());
     preferredWidths.reserve(tabs_.size());
     for (const auto& tab : tabs_) {
-        std::wstring title = tab->title();
+        std::wstring title = tabTitle(*tab);
         if (tab->pinned()) title = L"●  " + title;
         titles.push_back(std::move(title));
         const float natural =
