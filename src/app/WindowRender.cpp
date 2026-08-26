@@ -184,6 +184,26 @@ void Window::drawLeftSidebar(const Rect& r) {
         repos.begin(), repos.end(), [&](const Repo& repo) {
             return !isProjectArchived(repo.path);
         }));
+    // The selected workspace follows the active session's workspace identity,
+    // rather than only its current directory. This keeps a Git repository
+    // highlighted after `cd`, and also highlights the parent repo when the
+    // active session belongs to a worktree that is hidden from this list.
+    std::wstring activeProjectPath;
+    std::wstring activeWorktreePath;
+    if (TerminalSession* session = activeSession()) {
+        const SessionContext& context = session->context();
+        activeProjectPath = context.projectPath;
+        activeWorktreePath = context.worktreePath;
+        if (activeProjectPath.empty()) {
+            const std::wstring scopedPath = activeWorktreePath.empty()
+                ? session->cwd() : activeWorktreePath;
+            const SessionContext inferred =
+                contextForWorkspacePath(scopedPath);
+            activeProjectPath = inferred.projectPath;
+            if (activeWorktreePath.empty())
+                activeWorktreePath = inferred.worktreePath;
+        }
+    }
     if (activeRepoCount == 0) {
         const Rect addRow{r.x, y, r.w, rowH};
         rowBackground(addRow);
@@ -222,8 +242,8 @@ void Window::drawLeftSidebar(const Rect& r) {
         const Color projectColor = archived ? kArchivedProjectColor
                                             : projectColorForPath(repo.path);
         const bool projectSelected =
-            !archived && !repo.isGit() && activeSession() &&
-            workspacePathsEqual(activeSession()->cwd(), repo.path);
+            !archived && !activeProjectPath.empty() &&
+            workspacePathsEqual(activeProjectPath, repo.path);
         rowBackground(repoRow, projectSelected);
         renderer_->fillRoundedRect(r.x + 4.0f, y + 5.0f,
                                    3.0f * dpiScale_, rowH - 10.0f,
@@ -270,8 +290,8 @@ void Window::drawLeftSidebar(const Rect& r) {
                 if (y > r.bottom()) break;
                 const Worktree& wt = repo.worktrees[w];
                 const Rect worktreeRow{ r.x, y, r.w, rowH };
-                const bool selected = activeSession() &&
-                    _wcsicmp(activeSession()->cwd().c_str(), wt.path.c_str()) == 0;
+                const bool selected = !activeWorktreePath.empty() &&
+                    workspacePathsEqual(activeWorktreePath, wt.path);
                 rowBackground(worktreeRow, selected);
                 std::wstring statusLabel = wt.label;
                 if (wt.status.changed > 0)
