@@ -70,7 +70,11 @@ jobs:
         run: powershell -ExecutionPolicy Bypass -File tools\display-smoke.ps1 -Exe build-ghostty\Liney.exe
       - name: Deterministic visual regression
         shell: pwsh
-        run: powershell -ExecutionPolicy Bypass -File tools\visual-regression.ps1 -Exe build-ghostty\Liney.exe -ScenarioTimeoutMilliseconds 30000
+        # The dense fixture starts 16 tabs plus 8 panes (23 ConPTY sessions).
+        # Windows Server 2025 hosted runners can take longer than 30 seconds
+        # to start that many sessions under load, even though the fixture is
+        # otherwise healthy and passes on Windows Server 2022.
+        run: powershell -ExecutionPolicy Bypass -File tools\visual-regression.ps1 -Exe build-ghostty\Liney.exe -ScenarioTimeoutMilliseconds 90000
       - name: Suspend and resume display recovery
         shell: pwsh
         run: powershell -ExecutionPolicy Bypass -File tools\power-resume-smoke.ps1 -Exe build-ghostty\Liney.exe
