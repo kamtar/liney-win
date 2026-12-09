@@ -147,7 +147,8 @@ nothing but the OS.
    Liney. The client can identify the selected pane, read its visible screen,
    and send input to that same pane. Liney shows a notification when MCP sends
    input. If you switch panes, the client must identify the new pane before
-   reading or sending input.
+   reading or sending input. The selected pane stays available while Liney is
+   minimized.
 
 The server starts off and listens only on IPv4 loopback. To stop sharing,
 reopen **Local MCP server** and choose **Disable server**.

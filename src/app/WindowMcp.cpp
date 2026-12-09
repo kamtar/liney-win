@@ -112,10 +112,19 @@ void Window::openMcpDialog() {
 void Window::drainMcpToolCall() {
     if (!mcpServer_) return;
     mcpServer_->drainToolCall([this](const std::string& name, const Json& args) -> McpToolResult {
+        if (!IsWindowVisible(hwnd_))
+            return {"Show the Liney window to resume MCP access.", true};
+        if (!IsWindowEnabled(hwnd_))
+            return {"Close the open Liney dialog to resume MCP access.", true};
         TerminalSession* session = activeSession();
-        if (!session || !session->canShareShell() || !IsWindowVisible(hwnd_) ||
-            IsIconic(hwnd_) || !IsWindowEnabled(hwnd_))
-            return {"Select a running local or SSH shell pane in the visible Liney window.", true};
+        if (!session || session->isSerial())
+            return {"Select a local or SSH shell pane in Liney.", true};
+        if (session->exited())
+            return {"The selected shell has closed. Reconnect or select another shell.", true};
+        if (!session->canShareShell())
+            return {session->isSsh()
+                ? "The selected SSH shell is connecting. Finish SSH authentication in Liney."
+                : "The selected shell is starting. Try again when it is ready.", true};
         const std::string id = std::to_string(session->id());
         if (name == "terminal_get_active") {
             Json active = Json::object();
