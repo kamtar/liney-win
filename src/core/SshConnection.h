@@ -47,11 +47,26 @@ enum class SshFileOperationKind {
     Move,
     Rename,
     Delete,
+    Read,
+    Create,
 };
 
 struct SshFileOperationResult {
     bool ok = false;
     std::wstring error;
+    std::string data;
+    bool eof = false;
+};
+
+inline constexpr std::size_t kSftpTransferBytes = 32 * 1024;
+inline constexpr std::size_t kSftpListEntries = 100;
+
+struct SshDirectFileRequest {
+    SshFileOperationKind kind = SshFileOperationKind::Read;
+    std::wstring path;
+    std::wstring destination;
+    std::uint64_t offset = 0;
+    std::string data;
 };
 
 using SshFileOperationRequestId = std::uint64_t;
@@ -124,6 +139,13 @@ public:
         const std::wstring& destination = L"");
     std::optional<SshFileOperationResult> takeFileOperationResult(
         SshFileOperationRequestId requestId);
+
+    // Direct SFTP uses the authenticated account's permissions. Completion
+    // runs on the SSH worker, and at most one direct request can be pending.
+    bool requestDirectDirectory(const std::wstring& path,
+        std::function<void(SshDirectoryListing)> complete);
+    bool requestDirectFile(SshDirectFileRequest request,
+        std::function<void(SshFileOperationResult)> complete);
 
 private:
     struct Impl;

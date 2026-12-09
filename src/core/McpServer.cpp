@@ -51,8 +51,17 @@ Json rpcError(const Json& id, int code, const char* message) {
 const char* kTools = R"json({"tools":[
   {"name":"terminal_get_active","description":"Get the ID and title of the shell pane selected by the user in Liney.","inputSchema":{"type":"object","properties":{},"additionalProperties":false}},
   {"name":"terminal_read","description":"Read the selected pane's visible terminal screen as text. Use terminal_get_active to get its ID.","inputSchema":{"type":"object","properties":{"terminalId":{"type":"string"}},"required":["terminalId"],"additionalProperties":false}},
-  {"name":"terminal_send_input","description":"Send input to the selected pane as if typed. Include a carriage return to press Enter or U+0003 for Ctrl+C. Read the terminal after it has processed the input.","inputSchema":{"type":"object","properties":{"terminalId":{"type":"string"},"text":{"type":"string","minLength":1,"maxLength":4096}},"required":["terminalId","text"],"additionalProperties":false}}
+  {"name":"terminal_send_input","description":"Send input to the selected pane as if typed. Include a carriage return to press Enter or U+0003 for Ctrl+C. Read the terminal after it has processed the input.","inputSchema":{"type":"object","properties":{"terminalId":{"type":"string"},"text":{"type":"string","minLength":1,"maxLength":4096}},"required":["terminalId","text"],"additionalProperties":false}},
+  {"name":"sftp_list","description":"List up to 100 entries in a directory over the selected SSH pane's SFTP connection. Use '.' for the SFTP starting directory.","inputSchema":{"type":"object","properties":{"terminalId":{"type":"string"},"path":{"type":"string"}},"required":["terminalId","path"],"additionalProperties":false}},
+  {"name":"sftp_read_file","description":"Read up to 32 KiB of a remote file as base64. Pass the returned nextOffset as offset to read the next chunk when eof is false.","inputSchema":{"type":"object","properties":{"terminalId":{"type":"string"},"path":{"type":"string"},"offset":{"type":"integer","minimum":0,"maximum":9007199254708223}},"required":["terminalId","path"],"additionalProperties":false}},
+  {"name":"sftp_create_file","description":"Upload up to 32 KiB from base64 as a new remote file. The destination must not already exist. Use an empty base64 string to create an empty file.","inputSchema":{"type":"object","properties":{"terminalId":{"type":"string"},"path":{"type":"string"},"dataBase64":{"type":"string"}},"required":["terminalId","path","dataBase64"],"additionalProperties":false}},
+  {"name":"sftp_rename","description":"Rename or move a remote path on the selected SSH connection. The destination must not already exist.","inputSchema":{"type":"object","properties":{"terminalId":{"type":"string"},"path":{"type":"string"},"destination":{"type":"string"}},"required":["terminalId","path","destination"],"additionalProperties":false}}
 ]})json";
+
+const Json& toolDefinitions() {
+    static const Json definitions = Json::parse(kTools);
+    return definitions;
+}
 
 struct Request {
     std::string method;
@@ -118,7 +127,7 @@ struct McpServer::Impl {
     struct ToolCall {
         std::string name;
         Json arguments;
-        std::optional<McpToolResult> result;
+        std::optional<McpToolReply> result;
     };
     std::optional<ToolCall> pending;
 
@@ -180,10 +189,24 @@ struct McpServer::Impl {
         if (wake()) {
             changed.wait_for(lock, 2s, [this] { return stopping || pending->result; });
         }
-        McpToolResult result = pending->result
-            ? std::move(*pending->result) : McpToolResult{"The Liney window is busy.", true};
+        auto result = std::move(pending->result);
         pending.reset();
-        return result;
+        lock.unlock();
+        if (!result) return {"The Liney window is busy.", true};
+        if (auto* immediate = std::get_if<McpToolResult>(&*result))
+            return std::move(*immediate);
+        auto& future = std::get<std::future<McpToolResult>>(*result);
+        const auto deadline = Clock::now() + 20s;
+        while (!stopping && Clock::now() < deadline) {
+            if (future.wait_for(50ms) == std::future_status::ready) {
+                try {
+                    return future.get();
+                } catch (const std::future_error&) {
+                    return {"The SSH connection closed before SFTP completed.", true};
+                }
+            }
+        }
+        return {"SFTP did not respond in time. Check the remote path before retrying.", true};
     }
 
     void handleRpc(SOCKET socket, const std::string& body) {
@@ -222,13 +245,17 @@ struct McpServer::Impl {
             info.set("version", Json::str("1.0.0"));
             result.set("serverInfo", std::move(info));
         } else if (method == "tools/list") {
-            result = Json::parse(kTools);
+            result = toolDefinitions();
         } else if (method == "tools/call") {
             const Json& params = request["params"];
             const std::string name = params["name"].asString();
             const Json& arguments = params["arguments"];
-            if ((name != "terminal_get_active" && name != "terminal_read" &&
-                 name != "terminal_send_input") || (!arguments.isObject() && !arguments.isNull())) {
+            const auto& definitions = toolDefinitions()["tools"].items();
+            const bool known = std::any_of(definitions.begin(),
+                definitions.end(), [&name](const Json& tool) {
+                    return tool["name"].asString() == name;
+                });
+            if (!known || (!arguments.isObject() && !arguments.isNull())) {
                 reply(socket, "200 OK", rpcError(id, -32602, "Invalid tool or arguments").dump(0));
                 return;
             }
@@ -364,7 +391,7 @@ bool McpServer::start(int port, std::function<bool()> wake, std::wstring& error)
 
 int McpServer::port() const { return impl_->port; }
 
-void McpServer::drainToolCall(const std::function<McpToolResult(
+void McpServer::drainToolCall(const std::function<McpToolReply(
     const std::string&, const Json&)>& call) {
     std::lock_guard lock(impl_->mutex);
     if (impl_->pending && !impl_->pending->result) {

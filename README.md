@@ -153,6 +153,17 @@ nothing but the OS.
 The server starts off and listens only on IPv4 loopback. To stop sharing,
 reopen **Local MCP server** and choose **Disable server**.
 
+With an authenticated SSH pane selected, use its `terminalId` for the SFTP
+tools. They use the existing SSH connection and the authenticated account's
+permissions.
+
+| Tool | What it does |
+| --- | --- |
+| `sftp_list` | List up to 100 directory entries. Pass `.` for the SFTP starting directory. |
+| `sftp_read_file` | Read up to 32 KiB as base64. Pass the returned `nextOffset` as `offset` when `eof` is false. |
+| `sftp_create_file` | Create a new remote file from up to 32 KiB of base64-encoded data. |
+| `sftp_rename` | Move or rename a remote path to a destination that does not exist. |
+
 ## 📸 Screenshots
 
 ### Split panes

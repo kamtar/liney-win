@@ -185,6 +185,14 @@ public:
         const std::wstring& destination = L"");
     std::optional<SshFileOperationResult> takeSftpFileOperationResult(
         SshFileOperationRequestId requestId);
+    bool requestDirectSftpDirectory(const std::wstring& path,
+        std::function<void(SshDirectoryListing)> complete) {
+        return ssh_ && ssh_->requestDirectDirectory(path, std::move(complete));
+    }
+    bool requestDirectSftpFile(SshDirectFileRequest request,
+        std::function<void(SshFileOperationResult)> complete) {
+        return ssh_ && ssh_->requestDirectFile(std::move(request), std::move(complete));
+    }
     DWORD serialErrorCode() const { return serial_.errorCode(); }
     std::wstring serialErrorMessage() const { return serial_.errorMessage(); }
     // Parse and send exact byte pairs such as "7e 00 ff". This is available

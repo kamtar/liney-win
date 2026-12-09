@@ -209,6 +209,7 @@ struct SshConnection::Impl {
         SshDirectoryRequestId id = 0;
         std::wstring path;
         std::size_t maximumEntries = 500;
+        std::function<void(SshDirectoryListing)> complete;
     };
 
     struct DirectoryJob {
@@ -230,6 +231,9 @@ struct SshConnection::Impl {
         SshFileOperationKind kind = SshFileOperationKind::Copy;
         std::wstring source;
         std::wstring destination;
+        std::uint64_t offset = 0;
+        std::string data;
+        std::function<void(SshFileOperationResult)> complete;
     };
 
     SshProfile profile;
@@ -249,6 +253,7 @@ struct SshConnection::Impl {
     std::optional<std::pair<int, int>> pendingResize;
     std::deque<DirectoryRequest> directoryQueue;
     std::deque<FileOperationRequest> fileOperationQueue;
+    bool directRequestPending = false;
     std::mutex resultMutex;
     std::unordered_map<SshDirectoryRequestId, SshDirectoryListing> results;
     std::mutex fileOperationResultMutex;
@@ -454,16 +459,39 @@ struct SshConnection::Impl {
         }
     }
 
-    void completeDirectory(SshDirectoryListing result,
-                           SshDirectoryRequestId id) {
+    bool reserveDirectRequest() {
+        // Called with queueMutex held.
+        if (directRequestPending || !connected.load(std::memory_order_acquire) ||
+            stopRequested.load(std::memory_order_acquire))
+            return false;
+        directRequestPending = true;
+        return true;
+    }
+
+    void finishDirectRequest() {
+        std::lock_guard lock(queueMutex);
+        directRequestPending = false;
+    }
+
+    void completeDirectory(SshDirectoryListing result, const DirectoryRequest& request) {
+        if (request.complete) {
+            finishDirectRequest();
+            request.complete(std::move(result));
+            return;
+        }
         std::lock_guard lock(resultMutex);
-        results[id] = std::move(result);
+        results[request.id] = std::move(result);
     }
 
     void completeFileOperation(SshFileOperationResult result,
-                               SshFileOperationRequestId id) {
+                               const FileOperationRequest& request) {
+        if (request.complete) {
+            finishDirectRequest();
+            request.complete(std::move(result));
+            return;
+        }
         std::lock_guard lock(fileOperationResultMutex);
-        fileOperationResults[id] = std::move(result);
+        fileOperationResults[request.id] = std::move(result);
     }
 
     void failQueuedFileOperations(const std::wstring& error) {
@@ -473,7 +501,7 @@ struct SshConnection::Impl {
             queued.swap(fileOperationQueue);
         }
         for (const FileOperationRequest& request : queued)
-            completeFileOperation({false, error}, request.id);
+            completeFileOperation({false, error}, request);
     }
 
     static std::string shellQuote(const std::string& value) {
@@ -559,7 +587,7 @@ struct SshConnection::Impl {
             SshDirectoryListing result;
             result.path = request.path.empty() ? L"." : request.path;
             result.error = error;
-            completeDirectory(std::move(result), request.id);
+            completeDirectory(std::move(result), request);
         }
         if (directoryJob) {
             if (directoryJob->handle) {
@@ -568,10 +596,10 @@ struct SshConnection::Impl {
                 }, 2000, true);
                 directoryJob->handle = nullptr;
             }
-        closeRootChannel(*directoryJob);
-        directoryJob->result.error = error;
+            closeRootChannel(*directoryJob);
+            directoryJob->result.error = error;
             completeDirectory(std::move(directoryJob->result),
-                              directoryJob->request.id);
+                              directoryJob->request);
             directoryJob.reset();
         }
     }
@@ -1018,12 +1046,12 @@ struct SshConnection::Impl {
         DirectoryJob& job = *directoryJob;
         if (job.request.maximumEntries == 0) {
             job.result.ok = true;
-            completeDirectory(std::move(job.result), job.request.id);
+            completeDirectory(std::move(job.result), job.request);
             directoryJob.reset();
             return true;
         }
 
-        if (!job.rootAttempted) {
+        if (!job.rootAttempted && !job.request.complete) {
             job.rootAttempted = true;
             const std::string path = wideToUtf8(job.result.path);
             if (!path.empty()) {
@@ -1117,7 +1145,7 @@ struct SshConnection::Impl {
             if (status == 0) {
                 parseRootListing(job);
                 job.result.ok = true;
-                completeDirectory(std::move(job.result), job.request.id);
+                completeDirectory(std::move(job.result), job.request);
                 directoryJob.reset();
                 return true;
             }
@@ -1129,7 +1157,7 @@ struct SshConnection::Impl {
             sftp = retryPointer([this] { return libssh2_sftp_init(session); }, 15000);
             if (!sftp) {
                 job.result.error = sshError(session, L"Could not open SFTP subsystem");
-                completeDirectory(std::move(job.result), job.request.id);
+                completeDirectory(std::move(job.result), job.request);
                 directoryJob.reset();
                 return true;
             }
@@ -1138,7 +1166,7 @@ struct SshConnection::Impl {
             const std::string path = wideToUtf8(job.result.path);
             if (path.empty()) {
                 job.result.error = L"SFTP path is not valid UTF-8";
-                completeDirectory(std::move(job.result), job.request.id);
+                completeDirectory(std::move(job.result), job.request);
                 directoryJob.reset();
                 return true;
             }
@@ -1147,7 +1175,7 @@ struct SshConnection::Impl {
             });
             if (!job.handle) {
                 job.result.error = L"Could not open remote directory";
-                completeDirectory(std::move(job.result), job.request.id);
+                completeDirectory(std::move(job.result), job.request);
                 directoryJob.reset();
                 return true;
             }
@@ -1158,7 +1186,7 @@ struct SshConnection::Impl {
             job.handle = nullptr;
             if (closed != 0) job.result.error = L"Could not close remote directory";
             if (job.result.error.empty()) job.result.ok = true;
-            completeDirectory(std::move(job.result), job.request.id);
+            completeDirectory(std::move(job.result), job.request);
             directoryJob.reset();
             return true;
         }
@@ -1188,6 +1216,61 @@ struct SshConnection::Impl {
             job.result.entries.push_back(std::move(entry));
         }
         return true;
+    }
+
+    SshFileOperationResult transferSftpFile(const FileOperationRequest& request,
+                                            const std::string& path) {
+        const bool reading = request.kind == SshFileOperationKind::Read;
+        const auto flags = reading ? LIBSSH2_FXF_READ :
+            LIBSSH2_FXF_WRITE | LIBSSH2_FXF_CREAT | LIBSSH2_FXF_EXCL;
+        const auto handle = retryPointer([&] {
+            return libssh2_sftp_open(sftp, path.c_str(), flags, 0600);
+        }, 4000);
+        if (!handle)
+            return {false, reading ? L"Could not open remote file for reading."
+                                   : L"Could not create remote file. The path may already exist."};
+
+        SshFileOperationResult result;
+        if (reading) {
+            LIBSSH2_SFTP_ATTRIBUTES attributes{};
+            if (retryInt([&] { return libssh2_sftp_fstat(handle, &attributes); }, 4000) != 0 ||
+                ((attributes.flags & LIBSSH2_SFTP_ATTR_PERMISSIONS) != 0 &&
+                 !LIBSSH2_SFTP_S_ISREG(attributes.permissions))) {
+                result.error = L"Could not open a regular remote file.";
+            } else {
+                libssh2_sftp_seek64(handle, request.offset);
+                result.data.resize(kSftpTransferBytes + 1);
+                size_t used = 0;
+                while (used < result.data.size()) {
+                    const int count = retryInt([&] {
+                        return static_cast<int>(libssh2_sftp_read(
+                            handle, result.data.data() + used, result.data.size() - used));
+                    }, 4000);
+                    if (count < 0) { result.error = L"Could not read remote file."; break; }
+                    if (count == 0) { result.eof = true; break; }
+                    used += static_cast<size_t>(count);
+                }
+                result.data.resize(std::min(used, kSftpTransferBytes));
+            }
+        } else {
+            size_t sent = 0;
+            while (sent < request.data.size()) {
+                const int count = retryInt([&] {
+                    return static_cast<int>(libssh2_sftp_write(
+                        handle, request.data.data() + sent, request.data.size() - sent));
+                }, 4000);
+                if (count <= 0) { result.error = L"Could not write remote file."; break; }
+                sent += static_cast<size_t>(count);
+            }
+        }
+        if (retryInt([&] { return libssh2_sftp_close(handle); }, 2000, true) != 0 &&
+            result.error.empty())
+            result.error = L"Could not close remote file.";
+        if (!reading && !result.error.empty() &&
+            retryInt([&] { return libssh2_sftp_unlink(sftp, path.c_str()); }, 2000) != 0)
+            result.error += L" A partial file may remain at the destination.";
+        result.ok = result.error.empty();
+        return result;
     }
 
     SshFileOperationResult performFileOperation(
@@ -1222,6 +1305,10 @@ struct SshConnection::Impl {
             result.error = L"The remote path is not valid UTF-8.";
             return result;
         }
+
+        if (request.kind == SshFileOperationKind::Read ||
+            request.kind == SshFileOperationKind::Create)
+            return transferSftpFile(request, source);
 
         auto sftpError = [this](const wchar_t* fallback) {
             return std::wstring(fallback) + L" (SFTP error " +
@@ -1454,6 +1541,10 @@ struct SshConnection::Impl {
             return result;
         }
         if (retryInt([&] {
+                if (request.complete)
+                    return libssh2_sftp_rename_ex(sftp, source.c_str(),
+                        static_cast<unsigned>(source.size()), destination.c_str(),
+                        static_cast<unsigned>(destination.size()), 0);
                 return libssh2_sftp_rename(sftp, source.c_str(),
                                            destination.c_str());
             }) != 0) {
@@ -1516,8 +1607,7 @@ struct SshConnection::Impl {
                     }
                 }
                 if (request) {
-                    completeFileOperation(performFileOperation(*request),
-                                           request->id);
+                    completeFileOperation(performFileOperation(*request), *request);
                     didWork = true;
                 }
             }
@@ -1679,6 +1769,31 @@ SshConnection::takeFileOperationResult(SshFileOperationRequestId requestId) {
     SshFileOperationResult result = std::move(found->second);
     impl_->fileOperationResults.erase(found);
     return result;
+}
+
+bool SshConnection::requestDirectDirectory(const std::wstring& path,
+    std::function<void(SshDirectoryListing)> complete) {
+    std::lock_guard lock(impl_->queueMutex);
+    if (!complete || !impl_->reserveDirectRequest()) return false;
+    impl_->directoryQueue.push_back({0, path, kSftpListEntries, std::move(complete)});
+    impl_->queueCv.notify_one();
+    return true;
+}
+
+bool SshConnection::requestDirectFile(SshDirectFileRequest request,
+    std::function<void(SshFileOperationResult)> complete) {
+    const auto kind = request.kind;
+    if (!complete || request.data.size() > kSftpTransferBytes ||
+        (kind != SshFileOperationKind::Read && kind != SshFileOperationKind::Create &&
+         kind != SshFileOperationKind::Rename))
+        return false;
+    std::lock_guard lock(impl_->queueMutex);
+    if (!impl_->reserveDirectRequest()) return false;
+    impl_->fileOperationQueue.push_back({0, kind, std::move(request.path),
+        std::move(request.destination), request.offset, std::move(request.data),
+        std::move(complete)});
+    impl_->queueCv.notify_one();
+    return true;
 }
 
 }  // namespace liney
