@@ -1,24 +1,60 @@
 #include "app/Window.h"
 #include "app/WindowInternal.h"
+#include "app/McpDialogResource.h"
 
 #include <commctrl.h>
 
 #include "core/McpServer.h"
-#include "util/InputBox.h"
 
 namespace liney {
+namespace {
+
+INT_PTR CALLBACK portDialogProc(HWND dialog, UINT msg, WPARAM wParam, LPARAM lParam) {
+    if (msg == WM_INITDIALOG) {
+        SetDlgItemInt(dialog, IDC_MCP_PORT, static_cast<UINT>(lParam), FALSE);
+        HWND edit = GetDlgItem(dialog, IDC_MCP_PORT);
+        SetFocus(edit);
+        SendMessageW(edit, EM_SETSEL, 0, -1);
+        return FALSE;
+    }
+    if (msg != WM_COMMAND) return FALSE;
+    switch (LOWORD(wParam)) {
+    case IDOK: {
+        HWND edit = GetDlgItem(dialog, IDC_MCP_PORT);
+        wchar_t value[6]{};
+        const int length = GetWindowTextLengthW(edit);
+        int port = 0;
+        if (length <= 0 || length >= _countof(value) ||
+            GetWindowTextW(edit, value, _countof(value)) != length ||
+            !parseSshPort(value, port)) {
+            MessageBoxW(dialog, L"Enter a port from 1 to 65535.", L"Local MCP server",
+                        MB_OK | MB_ICONWARNING);
+            SetFocus(edit);
+            SendMessageW(edit, EM_SETSEL, 0, -1);
+            return TRUE;
+        }
+        EndDialog(dialog, port);
+        return TRUE;
+    }
+    case IDCANCEL:
+        EndDialog(dialog, 0);
+        return TRUE;
+    default:
+        return FALSE;
+    }
+}
+
+} // namespace
 
 void Window::openMcpDialog() {
     if (!mcpServer_) {
-        const auto text = inputBox(hwnd_, L"Enable local MCP server",
-            L"Local port on 127.0.0.1", std::to_wstring(mcpPort_));
-        if (text.empty()) return;
-        int port = 0;
-        if (!parseSshPort(text, port)) {
-            MessageBoxW(hwnd_, L"Enter a port from 1 to 65535.", L"Local MCP server",
-                        MB_OK | MB_ICONWARNING);
+        const auto chosen = DialogBoxParamW(GetModuleHandleW(nullptr),
+            MAKEINTRESOURCEW(IDD_MCP_PORT), hwnd_, portDialogProc, mcpPort_);
+        if (chosen <= 0) {
+            if (chosen == -1) showToast(L"Could not open the MCP controls.", true);
             return;
         }
+        const int port = static_cast<int>(chosen);
         auto server = std::make_unique<McpServer>();
         std::wstring error;
         if (!server->start(port, [window = hwnd_] {
@@ -37,9 +73,7 @@ void Window::openMcpDialog() {
     const std::string url = "http://127.0.0.1:" + std::to_string(mcpServer_->port()) + "/mcp";
     const std::wstring address = utf8ToWide(url);
     const std::wstring details = address +
-        L"\n\nLocal MCP clients can read and type in the selected shell using "
-        L"Streamable HTTP. "
-        L"Close this dialog and select the shell pane you want to share.";
+        L"\n\nLocal MCP clients can read and type in the selected shell pane.";
     const TASKDIALOG_BUTTON buttons[] = {
         {copyAddress, L"Copy address"},
         {disable, L"Disable server"},
@@ -47,6 +81,7 @@ void Window::openMcpDialog() {
     TASKDIALOGCONFIG dialog{};
     dialog.cbSize = sizeof(dialog);
     dialog.hwndParent = hwnd_;
+    dialog.dwFlags = TDF_POSITION_RELATIVE_TO_WINDOW | TDF_ALLOW_DIALOG_CANCELLATION;
     dialog.dwCommonButtons = TDCBF_CLOSE_BUTTON;
     dialog.pszWindowTitle = L"Local MCP server";
     dialog.pszMainInstruction = L"Local MCP server is enabled";
@@ -54,6 +89,7 @@ void Window::openMcpDialog() {
     dialog.cButtons = _countof(buttons);
     dialog.pButtons = buttons;
     dialog.nDefaultButton = IDCLOSE;
+    dialog.cxWidth = 224;
     int action = 0;
     if (FAILED(TaskDialogIndirect(&dialog, &action, nullptr, nullptr))) {
         mcpServer_.reset();

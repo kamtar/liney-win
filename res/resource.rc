@@ -1,9 +1,22 @@
 #include <windows.h>
+#include "../src/app/McpDialogResource.h"
 
 // Application icon. The lowest-numbered icon resource is what Explorer / the
 // taskbar use, and what LoadIcon(hInstance, MAKEINTRESOURCE(1)) loads.
 1 ICON "liney.ico"
 1 24 "app.manifest"
+
+// Dialog units and a shell font let Windows scale the controls together.
+IDD_MCP_PORT DIALOGEX 0, 0, 224, 78
+STYLE DS_SHELLFONT | DS_MODALFRAME | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "Enable local MCP server"
+FONT 9, "MS Shell Dlg"
+BEGIN
+    LTEXT           "&Local port on 127.0.0.1", -1, 12, 12, 200, 10
+    EDITTEXT        IDC_MCP_PORT, 12, 26, 200, 14, ES_NUMBER | ES_AUTOHSCROLL
+    DEFPUSHBUTTON   "Enable", IDOK, 106, 53, 50, 14
+    PUSHBUTTON      "Cancel", IDCANCEL, 162, 53, 50, 14
+END
 
 VS_VERSION_INFO VERSIONINFO
  FILEVERSION 0,10,14,0
