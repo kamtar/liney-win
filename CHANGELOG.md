@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+## [0.10.14] - 2026-12-09
+
+- Prompt for the SSH host key fingerprint on first connection. Save accepted
+  keys in `known_hosts` and block changed keys.
+- Add an optional localhost MCP server that lets a local client read and type
+  in the selected terminal pane. Choose a port, copy the address, or disable
+  sharing from the Tools menu.
 - Workspace tabs now use the displayed workspace project name by default, while
   explicit tab renames continue to take precedence.
 
