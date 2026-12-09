@@ -88,7 +88,10 @@ nothing but the OS.
   auto-discovered repository stays persisted across rescans.
 - A right-side **folder tree** that follows the focused pane; saved SSH sessions
   expose the same authenticated connection through an embedded **SFTP** browser
-- **SSH** hosts and **agent** sessions, each with its own icon, one click to open
+- **SSH** hosts and **agent** sessions, each with its own icon, one click to open.
+  On the first SSH connection, compare the displayed SHA-256 fingerprint with
+  the server's fingerprint, then type `yes` in the pane to save the key to
+  `%USERPROFILE%\.ssh\known_hosts` and continue. Changed keys are blocked.
 - **Layout persistence** — tabs + split tree + per-pane cwd restored next launch
 
 **⚡ Built-in tooling**
@@ -111,6 +114,9 @@ nothing but the OS.
   through OpenAI, Codex CLI, or a custom compatible API. Requests redact common
   secrets, exclude full history, classify command risk, and always require
   confirmation before execution.
+- **Local MCP server**: share the currently selected shell pane with a local
+  AI client through Streamable HTTP. Use **Tools → Local MCP server** or search
+  for it in the command palette.
 - **Reliability tooling**: atomic configuration recovery, rotating diagnostics,
   bounded crash dumps, one-click privacy-safe diagnostic ZIP export, abnormal
   exit tab/pane/cwd recovery, restartable exited shells, transactional update
@@ -130,6 +136,21 @@ nothing but the OS.
   `ssh:` or `agent:` to filter.
 - **Flexible tabs and panes**: pin, rename or duplicate tabs; swap panes or move
   a pane into its own tab, with tab metadata preserved in workspace snapshots
+
+### Connecting a local MCP client
+
+1. Open **Local MCP server** and choose a port. The default address is
+   `http://127.0.0.1:8765/mcp`.
+2. Use **Copy address** and paste the URL into your local MCP client as a
+   Streamable HTTP endpoint.
+3. Close the dialog and select a running local or authenticated SSH shell in
+   Liney. The client can identify the selected pane, read its visible screen,
+   and send input to that same pane. Liney shows a notification when MCP sends
+   input. If you switch panes, the client must identify the new pane before
+   reading or sending input.
+
+The server starts off and listens only on IPv4 loopback. To stop sharing,
+reopen **Local MCP server** and choose **Disable server**.
 
 ## 📸 Screenshots
 

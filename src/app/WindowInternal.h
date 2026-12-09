@@ -14,6 +14,7 @@
 namespace liney {
 
 inline constexpr const wchar_t* kAppVersion = L"0.10.13";  // sync with AppxManifest
+inline constexpr UINT kMcpToolCallMessage = WM_APP + 2;
 
 // Stable, high-contrast project colors used by the workspace rail and tab
 // indicators. The assignment is persisted per project path by Window.

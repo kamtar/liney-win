@@ -52,6 +52,7 @@ add_executable(liney_win WIN32
   src/app/WindowPalette.cpp
   src/app/WindowSession.cpp
   src/app/WindowAi.cpp
+  src/app/WindowMcp.cpp
   src/app/TerminalLinks.cpp
   src/app/SettingsDialog.cpp
   src/app/Tab.cpp
@@ -71,6 +72,7 @@ add_executable(liney_win WIN32
   src/core/Update.cpp
   src/core/WindowGeometry.cpp
   src/core/Ai.cpp
+  src/core/McpServer.cpp
   src/core/CommandHistory.cpp
   src/core/CommandPalette.cpp
   src/core/SerialProfiles.cpp

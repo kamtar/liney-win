@@ -25,6 +25,10 @@ Liney opens network connections only for features you choose to use:
 - Optional AI assistance sends the selected command context to the provider
   and endpoint you configure only when you explicitly invoke the feature.
   Provider processing is governed by that provider's privacy policy.
+- The optional MCP server accepts connections on your device's loopback
+  interface. A local client can read the selected shell's
+  visible screen and send input while sharing is enabled. How the client
+  processes terminal content is governed by that client's privacy policy.
 - GitHub-distributed builds may contact GitHub to check for signed or
   checksum-verified updates. Microsoft Store builds receive application
   updates exclusively through Microsoft Store and do not use Liney's GitHub

@@ -79,6 +79,8 @@ constexpr PaletteAction kActions[] = {
         L"sleep power coffee"},
     {17, L"Export diagnostic bundle", L"", L"Tools", L"actions tools",
         L"support logs troubleshoot zip"},
+    {28, L"Local MCP server", L"", L"Tools", L"actions tools",
+        L"AI enable disable listen port localhost copy address"},
 };
 
 } // namespace
@@ -434,6 +436,7 @@ void Window::executePaletteAction(int id) {
             closeTabSet(victims, keep);
         }
         break;
+    case 28: openMcpDialog(); break;
     default: break;
     }
 }

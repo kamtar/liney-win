@@ -22,6 +22,8 @@ struct IRawElementProviderSimple;
 
 namespace liney {
 
+class McpServer;
+
 // Top-level Win32 window and workspace shell. Composes a self-drawn UI:
 //   [ sidebar (repos/worktrees) ] [ tab strip            ]
 //                                 [ pane tree of terminals ]
@@ -126,6 +128,10 @@ private:
     std::wstring keepAwakeStatus() const;  // e.g. "on — 1h 12m left" for menus
     void openConfigFile();   // open %USERPROFILE%\.liney\config.json in the editor
     void openSettingsDialog();  // GUI settings; applies + persists on OK
+    void openMcpDialog();
+    void drainMcpToolCall();
+    std::unique_ptr<McpServer> mcpServer_;
+    int mcpPort_ = 8765;
     // Switch to a theme preset (by name) with an accent override, live across
     // all panes. Used by the Settings dialog.
     void applyTheme(const std::wstring& presetName, const Color& accent);
@@ -258,7 +264,8 @@ private:
     void findJumpGlobal(bool up);  // search the whole scrollback, jump viewport
     void stampFindMatches();       // recompute matches for the active pane
     void drawFindBar(const Rect& paneRect);
-    std::wstring rowText(const Grid& g, int y, std::vector<int>* colOfPos) const;
+    std::wstring rowText(const Grid& g, int y, std::vector<int>* colOfPos,
+                         bool hideInvisible = false) const;
 
     // Searchable action surface (Ctrl+Shift+P).
     void openCommandPalette();

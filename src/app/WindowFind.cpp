@@ -119,13 +119,13 @@ void Window::findJumpGlobal(bool up) {
 }
 
 std::wstring Window::rowText(const Grid& g, int y,
-                             std::vector<int>* colOfPos) const {
+                             std::vector<int>* colOfPos, bool hideInvisible) const {
     std::wstring out;
     if (colOfPos) colOfPos->clear();
     for (int x = 0; x < g.cols; ++x) {
         const Cell& c = g.at(x, y);
         if (c.flags & kFlagWideTail) continue;  // spacer under a CJK glyph
-        if (c.ch.empty()) {
+        if (c.ch.empty() || (hideInvisible && (c.flags & kFlagInvisible))) {
             out.push_back(L' ');
             if (colOfPos) colOfPos->push_back(x);
         } else {

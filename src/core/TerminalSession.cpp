@@ -167,6 +167,11 @@ bool networkWorkingDirectoryReady(const std::wstring& path) {
 }
 } // namespace
 
+TerminalSession::TerminalSession() : id_([] {
+    static std::atomic<uint64_t> nextId{1};
+    return nextId.fetch_add(1, std::memory_order_relaxed);
+}()) {}
+
 TerminalSession::~TerminalSession() {
     for (const InlineImage& image : inlineImages_)
         if (!image.path.empty()) DeleteFileW(image.path.c_str());
@@ -314,6 +319,17 @@ void TerminalSession::sendBytes(const char* data, size_t len) {
         else
             pty_.write(data, len);
     }
+}
+
+bool TerminalSession::sendSharedInput(const std::string& text) {
+    if (!canShareShell()) return false;
+    if (!isSsh()) {
+        sendBytes(text.data(), text.size());
+        return true;
+    }
+    if (!ssh_->writeShell(text.data(), text.size())) return false;
+    capturePromptInput(text.data(), text.size());
+    return true;
 }
 
 SshDirectoryRequestId TerminalSession::requestSftpDirectory(

@@ -3,6 +3,7 @@
 #include <winsock2.h>
 #include <ws2tcpip.h>
 #include <windows.h>
+#include <wincrypt.h>
 
 #include <libssh2.h>
 #include <libssh2_sftp.h>
@@ -85,6 +86,72 @@ std::wstring knownHostsPath() {
         L"USERPROFILE", profile, static_cast<DWORD>(_countof(profile)));
     if (length == 0 || length >= _countof(profile)) return {};
     return std::wstring(profile, length) + L"\\.ssh\\known_hosts";
+}
+
+using KnownHosts = std::unique_ptr<LIBSSH2_KNOWNHOSTS,
+                                  decltype(&libssh2_knownhost_free)>;
+constexpr char kRevokedKeyName[] = "revoked";
+
+std::wstring hostKeyFingerprint(LIBSSH2_SESSION* session) {
+    const auto* hash = reinterpret_cast<const BYTE*>(
+        libssh2_hostkey_hash(session, LIBSSH2_HOSTKEY_HASH_SHA256));
+    char encoded[48]{};
+    DWORD size = sizeof(encoded);
+    if (!hash || !CryptBinaryToStringA(hash, 32,
+            CRYPT_STRING_BASE64 | CRYPT_STRING_NOCRLF, encoded, &size))
+        return {};
+    std::string_view digest(encoded);
+    digest.remove_suffix(digest.ends_with('=') ? 1 : 0);
+    return L"SHA256:" + utf8ToWide(digest);
+}
+
+bool readKnownHosts(HANDLE file, LIBSSH2_KNOWNHOSTS* hosts,
+                    LIBSSH2_KNOWNHOSTS* revoked, std::string& contents) {
+    LARGE_INTEGER size{};
+    if (!GetFileSizeEx(file, &size) || size.QuadPart < 0 ||
+        size.QuadPart > 16 * 1024 * 1024)
+        return false;
+    contents.resize(static_cast<size_t>(size.QuadPart));
+    DWORD read = 0;
+    if (!ReadFile(file, contents.data(), static_cast<DWORD>(contents.size()),
+                  &read, nullptr) || read != contents.size())
+        return false;
+
+    std::string_view remaining(contents);
+    while (!remaining.empty()) {
+        const auto end = remaining.find('\n');
+        auto line = remaining.substr(0, end);
+        remaining.remove_prefix(end == std::string_view::npos ? remaining.size() : end + 1);
+        if (line.ends_with('\r')) line.remove_suffix(1);
+        if (line.find('\0') != std::string_view::npos) return false;
+        const auto first = line.find_first_not_of(" \t");
+        if (first == std::string_view::npos) continue;
+        line.remove_prefix(first);
+        if (line.front() == '#') continue;
+        std::string record;
+        LIBSSH2_KNOWNHOSTS* list = hosts;
+        if (line.starts_with("@revoked ") || line.starts_with("@revoked\t")) {
+            line.remove_prefix(9);
+            const auto host = line.find_first_not_of(" \t");
+            if (host == std::string_view::npos) return false;
+            const auto key = line.find_first_of(" \t", host);
+            if (key == std::string_view::npos) return false;
+            // Treat a revoked key as untrusted across host aliases, including
+            // marker entries with OpenSSH wildcard host patterns.
+            record = kRevokedKeyName;
+            record += line.substr(key);
+            list = revoked;
+        } else if (line.starts_with("@cert-authority ") ||
+                   line.starts_with("@cert-authority\t")) {
+            continue;  // This transport negotiates raw host keys.
+        } else {
+            record = line;
+        }
+        if (libssh2_knownhost_readline(list, record.c_str(), record.size(),
+                                      LIBSSH2_KNOWNHOST_FILE_OPENSSH) != 0)
+            return false;
+    }
+    return true;
 }
 
 std::wstring sshError(LIBSSH2_SESSION* session, const wchar_t* fallback) {
@@ -621,34 +688,122 @@ struct SshConnection::Impl {
         size_t keyLength = 0;
         int keyType = LIBSSH2_HOSTKEY_TYPE_UNKNOWN;
         const char* key = libssh2_session_hostkey(session, &keyLength, &keyType);
-        const std::string host = wideToUtf8(profile.host);
-        const std::string file = wideToUtf8(knownHostsPath());
-        if (!key || keyLength == 0 || host.empty() || file.empty()) {
+        std::string host = wideToUtf8(profile.host);
+        std::transform(host.begin(), host.end(), host.begin(), [](char ch) {
+            return ch >= 'A' && ch <= 'Z' ? static_cast<char>(ch + 'a' - 'A') : ch;
+        });
+        const std::wstring path = knownHostsPath();
+        const int knownType = knownHostKeyType(keyType);
+        if (!key || keyLength == 0 || host.empty() || path.empty() ||
+            knownType == LIBSSH2_KNOWNHOST_KEY_UNKNOWN) {
             setError(error, L"Could not verify the SSH host key");
             return false;
         }
-        LIBSSH2_KNOWNHOSTS* knownHosts = libssh2_knownhost_init(session);
-        if (!knownHosts) {
-            setError(error, sshError(session, L"Could not initialize known_hosts"));
+        const std::string entry = profile.port == 22 ? host :
+            "[" + host + "]:" + std::to_string(profile.port);
+        constexpr int mask = LIBSSH2_KNOWNHOST_TYPE_PLAIN | LIBSSH2_KNOWNHOST_KEYENC_RAW;
+        auto checkKey = [&](LIBSSH2_KNOWNHOSTS* hosts, int type) {
+            if (profile.port == 22)
+                return libssh2_knownhost_checkp(hosts, host.c_str(), 22, key,
+                                               keyLength, mask | type, nullptr);
+            return libssh2_knownhost_check(hosts, entry.c_str(), key, keyLength,
+                                          mask | type, nullptr);
+        };
+
+        auto verify = [&](bool remember) {
+            // Serialize simultaneous Liney updates and hold the file open
+            // without write sharing while rechecking and appending the key.
+            static std::mutex knownHostsMutex;
+            std::lock_guard lock(knownHostsMutex);
+            const HANDLE raw = CreateFileW(path.c_str(),
+                remember ? GENERIC_READ | GENERIC_WRITE : GENERIC_READ,
+                FILE_SHARE_READ, nullptr, remember ? OPEN_ALWAYS : OPEN_EXISTING,
+                FILE_ATTRIBUTE_NORMAL, nullptr);
+            const DWORD openError = raw == INVALID_HANDLE_VALUE ? GetLastError() : 0;
+            const std::unique_ptr<void, decltype(&CloseHandle)> file(
+                raw == INVALID_HANDLE_VALUE ? nullptr : raw, CloseHandle);
+            if (!file && !remember &&
+                (openError == ERROR_FILE_NOT_FOUND || openError == ERROR_PATH_NOT_FOUND))
+                return LIBSSH2_KNOWNHOST_CHECK_NOTFOUND;
+
+            KnownHosts known(libssh2_knownhost_init(session), libssh2_knownhost_free);
+            KnownHosts revoked(libssh2_knownhost_init(session), libssh2_knownhost_free);
+            std::string contents;
+            if (!file || !known || !revoked ||
+                !readKnownHosts(file.get(), known.get(), revoked.get(), contents)) {
+                setError(error, L"Could not access SSH known_hosts: " + path);
+                return LIBSSH2_KNOWNHOST_CHECK_FAILURE;
+            }
+            const int revocation = libssh2_knownhost_check(
+                revoked.get(), kRevokedKeyName, key, keyLength, mask | knownType, nullptr);
+            const int check = checkKey(known.get(), knownType);
+            if (revocation == LIBSSH2_KNOWNHOST_CHECK_FAILURE ||
+                check == LIBSSH2_KNOWNHOST_CHECK_FAILURE) {
+                setError(error, L"Could not check the SSH host key");
+                return LIBSSH2_KNOWNHOST_CHECK_FAILURE;
+            }
+            if (revocation == LIBSSH2_KNOWNHOST_CHECK_MATCH) {
+                setError(error, L"The SSH host key is revoked in known_hosts");
+                return LIBSSH2_KNOWNHOST_CHECK_FAILURE;
+            }
+            if (check == LIBSSH2_KNOWNHOST_CHECK_MATCH) return check;
+            // A different key algorithm for a known host still requires
+            // manual review and must not go through the first-use prompt.
+            const int anyType = checkKey(known.get(), 0);
+            if (check == LIBSSH2_KNOWNHOST_CHECK_MISMATCH ||
+                anyType != LIBSSH2_KNOWNHOST_CHECK_NOTFOUND) {
+                setError(error, L"SSH host key does not match known_hosts");
+                return LIBSSH2_KNOWNHOST_CHECK_MISMATCH;
+            }
+            if (!remember) return check;
+
+            libssh2_knownhost* added = nullptr;
+            char line[8192]{};
+            size_t length = 0;
+            if (libssh2_knownhost_addc(known.get(), entry.c_str(), nullptr, key,
+                    keyLength, nullptr, 0, mask | knownType, &added) == 0 &&
+                libssh2_knownhost_writeline(known.get(), added, line + 1,
+                    sizeof(line) - 1, &length, LIBSSH2_KNOWNHOST_FILE_OPENSSH) == 0) {
+                line[0] = '\n';
+                const bool needsNewline = !contents.empty() && contents.back() != '\n';
+                const DWORD count = static_cast<DWORD>(length + needsNewline);
+                DWORD written = 0;
+                if (WriteFile(file.get(), needsNewline ? line : line + 1,
+                              count, &written, nullptr) &&
+                    written == count && FlushFileBuffers(file.get()))
+                    return LIBSSH2_KNOWNHOST_CHECK_MATCH;
+                LARGE_INTEGER original{};
+                original.QuadPart = contents.size();
+                if (SetFilePointerEx(file.get(), original, nullptr, FILE_BEGIN))
+                    SetEndOfFile(file.get());
+            }
+            setError(error, L"Could not save the SSH host key to " + path);
+            return LIBSSH2_KNOWNHOST_CHECK_FAILURE;
+        };
+
+        const int check = verify(false);
+        if (check != LIBSSH2_KNOWNHOST_CHECK_NOTFOUND)
+            return check == LIBSSH2_KNOWNHOST_CHECK_MATCH;
+        const std::wstring fingerprint = hostKeyFingerprint(session);
+        if (fingerprint.empty()) {
+            setError(error, L"Could not calculate the SSH host key fingerprint");
             return false;
         }
-        const int loaded = libssh2_knownhost_readfile(
-            knownHosts, file.c_str(), LIBSSH2_KNOWNHOST_FILE_OPENSSH);
-        if (loaded < 0) {
-            libssh2_knownhost_free(knownHosts);
-            setError(error, L"Could not read SSH known_hosts: " + knownHostsPath());
+        if (requestAuthResponse(L"\r\n[Liney SSH] First connection to " +
+                utf8ToWide(entry) + L"\r\nHost key fingerprint: " + fingerprint +
+                L"\r\nVerify this fingerprint with the server owner.\r\n"
+                L"Type yes to trust and save this key, or press Enter to cancel: ",
+                true) != "yes") {
+            setError(error, L"SSH host key was not accepted");
             return false;
         }
-        const int check = libssh2_knownhost_checkp(
-            knownHosts, host.c_str(), profile.port, key, keyLength,
-            LIBSSH2_KNOWNHOST_TYPE_PLAIN | LIBSSH2_KNOWNHOST_KEYENC_RAW |
-                knownHostKeyType(keyType), nullptr);
-        libssh2_knownhost_free(knownHosts);
-        if (check == LIBSSH2_KNOWNHOST_CHECK_MATCH) return true;
-        setError(error, check == LIBSSH2_KNOWNHOST_CHECK_MISMATCH
-                           ? L"SSH host key does not match known_hosts"
-                           : L"SSH host key is not present in known_hosts");
-        return false;
+        const auto directory = path.substr(0, path.find_last_of(L'\\'));
+        if (!CreateDirectoryW(directory.c_str(), nullptr) &&
+            GetLastError() != ERROR_ALREADY_EXISTS) {
+            setError(error, L"Could not create the SSH directory: " + directory);
+            return false;
+        }
+        return verify(true) == LIBSSH2_KNOWNHOST_CHECK_MATCH;
     }
 
     bool authenticateWithAgent(const std::string& username) {

@@ -18,6 +18,7 @@
 #include <unordered_set>
 
 #include "app/SettingsDialog.h"
+#include "core/McpServer.h"
 #include "app/TabStripLayout.h"
 #include "app/WindowInternal.h"
 #include "app/WorkspaceNavigation.h"
@@ -145,6 +146,7 @@ std::wstring quoteArg(const std::wstring& value) {
 
 Window::Window() : renderer_(std::make_unique<D2DRenderer>()) {}
 Window::~Window() {
+    mcpServer_.reset();
     g_wakeHwnd.store(nullptr, std::memory_order_release);
     if (workspaceRefreshThread_.joinable()) workspaceRefreshThread_.join();
     // Wait for update-check/download workers: they capture `this` and would
@@ -824,6 +826,9 @@ LRESULT Window::wndProc(UINT msg, WPARAM wParam, LPARAM lParam) {
         // Posted by off-thread producers to pop the message wait; the repaint
         // decision happens back in runMessageLoop. Nothing to do here.
         return 0;
+    case kMcpToolCallMessage:
+        drainMcpToolCall();
+        return 0;
     case WM_TIMER:
         if (wParam == kHeadlessCloseTimerId) {
             KillTimer(hwnd_, kHeadlessCloseTimerId);
@@ -901,6 +906,7 @@ LRESULT Window::wndProc(UINT msg, WPARAM wParam, LPARAM lParam) {
         }
         return DefWindowProcW(hwnd_, msg, wParam, lParam);
     case WM_DESTROY:
+        mcpServer_.reset();
         g_wakeHwnd.store(nullptr, std::memory_order_release);
         removeTray();
         PostQuitMessage(headlessExitCode_);
@@ -1623,6 +1629,7 @@ void Window::switchTab(int delta) {
 void Window::updateTitle() {
     Tab* t = activeTab();
     std::wstring title = L"Liney";
+    if (mcpServer_) title += L" [MCP on]";
     if (t) title += L" — " + tabTitle(*t);
     if (title == lastTitle_) return;
     lastTitle_ = title;
@@ -2215,6 +2222,8 @@ void Window::openMainMenu() {
     AppendMenuW(m, MF_POPUP, reinterpret_cast<UINT_PTR>(workspace), L"Workspace");
 
     HMENU tools = CreatePopupMenu();
+    AppendMenuW(tools, MF_STRING | (mcpServer_ ? MF_CHECKED : 0),
+                23, L"Local MCP server…");
     HMENU shutdown = CreatePopupMenu();
     const ULONGLONG now = GetTickCount64();
     if (scheduledShutdownUntil_ > now) {
@@ -2290,6 +2299,7 @@ void Window::openMainMenu() {
     case 20: exportDiagnostics(); break;
     case 21: searchHistory(); break;
     case 22: openCommandPalette(); break;
+    case 23: openMcpDialog(); break;
     case 12:
         ShellExecuteW(hwnd_, L"open",
                       L"https://github.com/everettjf/liney-win/issues/new",

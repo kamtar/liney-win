@@ -73,7 +73,7 @@ struct InlineImage {
 // destroyed.
 class TerminalSession {
 public:
-    TerminalSession() = default;
+    TerminalSession();
     ~TerminalSession();
 
     TerminalSession(const TerminalSession&) = delete;
@@ -98,6 +98,11 @@ public:
                   const SshCredentials& credentials = {});
 
     void sendBytes(const char* data, size_t len);
+    uint64_t id() const { return id_; }
+    bool canShareShell() const {
+        return active_ && !isSerial() && !exited() && (!ssh_ || ssh_->isConnected());
+    }
+    bool sendSharedInput(const std::string& text);
     void resize(int cols, int rows, int cellWidthPx, int cellHeightPx);
     void setTheme(const Theme& theme) { terminal_.setTheme(theme); }
 
@@ -223,6 +228,8 @@ public:
     }
 
 private:
+    const uint64_t id_;
+
     // Shells report their own exe path as the console title
     // ("C:\WINDOWS\SYSTEM32\cmd.exe", or "…cmd.exe - <command>" while a
     // command runs). Turn that into something a human wants on a tab: the
